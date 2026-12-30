@@ -6,16 +6,71 @@
 
 ## 背景
 
-Agent 会执行模型生成的代码，这些代码应视为不可信。普通 Pod 与同节点的其他 Pod 共享 Linux kernel，一次容器逃逸就可能影响节点和其他租户。同时，Agent 会话有自己的生命周期：要快速启动、空闲时挂起、到期后回收，Deployment / Job 都不完全合适。
+### 问题：Agent 会运行没人审过的代码
 
-EKS 上有两个互补的组件，名字相近但职责不同：
+用户让 Agent "分析这个 CSV 并画图"，Agent 会让模型写一段 Python，然后直接执行。这段代码没有人审查过；如果 CSV 或网页里藏有恶意指令（prompt injection），执行的就可能是攻击者想要的代码。
 
-| 组件 | 解决的问题 | 用法 |
-| --- | --- | --- |
-| **Nitro Sandbox**（EC2 / EKS 功能） | 隔离：每个 Pod 一个 Firecracker microVM，独立 guest kernel | `runtimeClassName: isolated-sandbox` |
-| **Agent Sandbox**（[kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)） | 生命周期：Warm Pool、Suspend / Resume、到期删除 | `Sandbox` / `SandboxClaim` 等 CRD |
+把它放进普通 Pod 会遇到两类问题：
+
+| 问题 | 具体表现 |
+| --- | --- |
+| **隔离不够** | 同节点的 Pod 共享 Linux kernel，一次容器逃逸就可能影响节点和其他用户；代码还可能访问内网、窃取凭证 |
+| **生命周期不合适** | 每个会话要有自己的文件和进程；用户不愿等冷启动；多数时间空闲却占着资源；会话结束后容易忘记回收。Deployment 和 Job 都不是为此设计的 |
+
+### 解法：两个互补的组件
+
+它们名字相近，但解决的是不同问题，通常一起使用：
+
+| 组件 | 负责 | 做什么 | 用法 |
+| --- | --- | --- | --- |
+| **Nitro Sandbox**（EC2 / EKS 功能） | 隔离 | 每个 Pod 一个 Firecracker microVM，独立 guest kernel | `runtimeClassName: isolated-sandbox` |
+| **Agent Sandbox**（[kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)） | 生命周期 | 预热池、挂起 / 恢复、到期删除 | `Sandbox` / `SandboxClaim` 等 CRD |
+
+## 先判断：用 AgentCore 还是自建
+
+**在 AWS 上运行 Agent，默认选 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)。** 它同样为每个会话提供独立 microVM，但不需要管理集群。
+
+**同时满足以下两条，再选 EKS + Agent Sandbox（本仓库的内容）：**
+
+1. 公司有成熟的 K8s 运维经验
+2. 有 AgentCore 满足不了的明确要求，例如：
+   - 强制完全断网，或自定义 CNI、准入策略、service mesh
+   - 需要 confidential 模式，对平台管理员也保密
+   - 需要上层 API 跨云可移植（Nitro Sandbox 仅限 AWS，换云时要更换隔离层），或必须使用开源组件
+   - Agent 必须并入现有 EKS 平台统一治理
+   - 负载大且平稳，测算后确认 EKS 更划算
+   - 目标区域没有所需的 AgentCore 组件
+
+两者可以混用，例如 Agent 跑在 EKS，代码执行交给 AgentCore Code Interpreter。详见[背景与选型](docs/choosing.md)。
+
+## 使用场景
+
+以下是在 EKS 上自建时的典型场景和对应做法。是否应该自建，先看上一节。
+
+| 场景 | 例子 | 推荐做法 | 网络 |
+| --- | --- | --- | --- |
+| **代码解释器 / 数据分析** | 用户上传表格，Agent 写 Python 计算和画图 | Warm Pool，每会话认领一个 Sandbox，用完删除 | 完全断网 |
+| **Coding Agent** | Agent 拉代码、改代码、跑测试，隔天继续 | `Sandbox` + EBS 工作区，空闲时 Suspend | 只放行 Git 和依赖源 |
+| **多租户 Agent 平台** | SaaS 为不同客户运行 Agent | 每会话一个 Sandbox，加准入策略和配额 | 按租户限制出口 |
+| **后台任务** | 定时报告、自动代码评审 | 队列触发 Job，加 `isolated-sandbox`，跑完即退 | 按任务放行 |
+| **运行第三方代码** | 用户提交的脚本、插件、不可信的构建任务 | 一次性 Sandbox Pod | 默认断网 |
+
+**不适合的场景：**
+
+- 只运行自己写的、经过评审的代码：普通 Deployment 通常就够
+- Sandbox 内需要 GPU：Nitro Sandbox 不支持，把推理放到 Bedrock 或单独的 GPU Pod
+- 需要保留内存状态的暂停恢复：Suspend 只保留磁盘
 
 ## 推荐架构
+
+把"思考"和"执行"拆成两层：一次会话的过程：
+
+1. 用户发来请求，Reasoning tier 调用模型，得到要执行的代码
+2. Reasoning tier 创建 `SandboxClaim`，从预热池认领一个 Sandbox
+3. 通过 `exec` 送入代码，在没有网卡的 Sandbox 里执行，取回输出
+4. 会话结束后删除 Claim，Sandbox 一并销毁，预热池自动补充；忘记删除时由 `shutdownTime` 兜底
+
+**注意：** 执行层断网不等于数据不会外泄，输出仍会回到有网络的推理层，见[威胁模型](docs/threat-model.md)。
 
 ```mermaid
 flowchart LR
@@ -35,7 +90,13 @@ flowchart LR
 
 负责推理的一层有身份和受限网络，执行代码的一层什么都没有。
 
-## 内容
+## 从哪里开始读
+
+- **还在选型**：[choosing.md](docs/choosing.md)
+- **想动手试**：下面的[快速开始](#快速开始)，或完整的 [lab.md](docs/lab.md)
+- **准备上生产**：[guide.md](docs/guide.md) 和 [threat-model.md](docs/threat-model.md)
+
+全部内容：
 
 | 路径 | 说明 |
 | --- | --- |
@@ -49,23 +110,6 @@ flowchart LR
 | [manifests/hardening](manifests/hardening) | 准入策略、RBAC、NetworkPolicy（namespace `agents` / `agents-execution`） |
 | [manifests/comparison](manifests/comparison) | Nitro Sandbox 与 Kata + Firecracker 的等价模板 |
 | [scripts/measure-startup.sh](scripts/measure-startup.sh) | 测量不同 RuntimeClass 的 Pod 启动时延 |
-
-## 先看：是否应该用 AgentCore
-
-**在 AWS 上运行 Agent，默认选 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)。** 它同样为每个会话提供独立 microVM，但不需要管理集群。
-
-**同时满足以下两条，再选 EKS + Agent Sandbox（本仓库的内容）：**
-
-1. 公司有成熟的 K8s 运维经验
-2. 有 AgentCore 满足不了的明确要求，例如：
-   - 强制完全断网，或自定义 CNI、准入策略、service mesh
-   - 需要 confidential 模式，对平台管理员也保密
-   - 需要跨云可移植，或必须使用开源组件
-   - Agent 必须并入现有 EKS 平台统一治理
-   - 负载大且平稳，测算后确认 EKS 更划算
-   - 目标区域没有所需的 AgentCore 组件
-
-两者可以混用，例如 Agent 跑在 EKS，代码执行交给 AgentCore Code Interpreter。详见[背景与选型](docs/choosing.md)。
 
 ## EKS 版本
 
@@ -92,7 +136,7 @@ flowchart LR
 | 内存超卖 | 不支持 | 支持 |
 | 可移植性 | 仅 AWS | 跨云、IDC |
 
-**简单判断：** 只在 EKS 上跑就选 Nitro Sandbox；要跨云或集群低于 1.36 选 Kata；要 GPU 选 Kata + QEMU；要内存快照直接用 Firecracker on KVM。Firecracker 官方不建议在生产中用嵌套虚拟化运行。依据和细节见[完整对比](docs/kata-comparison.md)。
+**简单判断：** 只在 EKS 上跑就选 Nitro Sandbox；要跨云或集群低于 1.36 选 Kata；要 GPU 选 Kata + QEMU；要内存快照直接用 Firecracker on KVM。Firecracker 官方建议生产环境用裸金属或 Nitro Sandbox，而不是嵌套虚拟化。依据和细节见[完整对比](docs/kata-comparison.md)。
 
 ## 快速开始
 
