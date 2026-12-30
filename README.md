@@ -28,13 +28,13 @@
 
 ## 先判断：用 AgentCore 还是自建
 
-**在 AWS 上运行 Agent，默认选 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)。** 它同样为每个会话提供独立 microVM，但不需要管理集群。
+**在 AWS 上运行 Agent，默认选 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)。** 这是作者的选型建议，不是 AWS 官方结论。AgentCore Runtime 同样为每个会话提供独立 microVM，但不需要管理集群。
 
 **同时满足以下两条，再选 EKS + Agent Sandbox（本仓库的内容）：**
 
 1. 公司有成熟的 K8s 运维经验
 2. 有 AgentCore 满足不了的明确要求，例如：
-   - 强制完全断网，或自定义 CNI、准入策略、service mesh
+   - 执行环境必须完全没有网卡（AgentCore 有 Sandbox / VPC 网络模式可限制网络，先确认是否够用），或要用自己的准入策略、service mesh
    - 需要 confidential 模式，对平台管理员也保密
    - 需要上层 API 跨云可移植（Nitro Sandbox 仅限 AWS，换云时要更换隔离层），或必须使用开源组件
    - Agent 必须并入现有 EKS 平台统一治理
@@ -45,12 +45,12 @@
 
 ## 使用场景
 
-以下是在 EKS 上自建时的典型场景和对应做法。是否应该自建，先看上一节。
+以下是在 EKS 上自建时的典型场景。做法由作者根据官方文档的能力整理，除 Lab 覆盖的部分外，没有逐个端到端验证。是否应该自建，先看上一节。
 
 | 场景 | 例子 | 推荐做法 | 网络 |
 | --- | --- | --- | --- |
 | **代码解释器 / 数据分析** | 用户上传表格，Agent 写 Python 计算和画图 | Warm Pool，每会话认领一个 Sandbox，用完删除 | 完全断网 |
-| **Coding Agent** | Agent 拉代码、改代码、跑测试，隔天继续 | `Sandbox` + EBS 工作区，空闲时 Suspend | 只放行 Git 和依赖源 |
+| **Coding Agent** | Agent 拉代码、改代码、跑测试，隔天继续 | `Sandbox` + EBS 工作区，空闲时 Suspend | 只放行 Git 和依赖源（按域名放行要用 Auto Mode 的 DNS-based policy，标准 NetworkPolicy 只认 IP） |
 | **多租户 Agent 平台** | SaaS 为不同客户运行 Agent | 每会话一个 Sandbox，加准入策略和配额 | 按租户限制出口 |
 | **后台任务** | 定时报告、自动代码评审 | 队列触发 Job，加 `isolated-sandbox`，跑完即退 | 按任务放行 |
 | **运行第三方代码** | 用户提交的脚本、插件、不可信的构建任务 | 一次性 Sandbox Pod | 默认断网 |

@@ -66,7 +66,7 @@ kubectl get runtimeclass isolated-sandbox confidential-sandbox
 4. 到 1.36 后确认 RuntimeClass 存在，用一个测试 Pod 验证，再迁移 Agent
 5. 原地升级后 7 天内可以回滚一个 minor 版本。从 1.36 回到 1.35 就不再满足 Nitro Sandbox 的要求，回滚前先把 Sandbox 工作负载移走
 
-升级会替换节点，Sandbox 不支持热迁移，正在运行的会话会中断。先停止创建新会话，等现有会话结束，或把状态保存到外部存储。
+升级会替换节点，Sandbox 不支持热迁移，节点被替换时，上面正在运行的会话会中断。先停止创建新会话，等现有会话结束，或把状态保存到外部存储。
 
 ## 来源
 

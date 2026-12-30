@@ -113,7 +113,7 @@ kubectl get nodes -L eks.amazonaws.com/nitro-sandbox,node.kubernetes.io/instance
 
 - 密度：单节点所有 Sandbox 的 vCPU 总和 ≤ 节点 vCPU × 5，Sandbox 数量 ≤ 节点 vCPU × 5；通常内存先成为瓶颈
 - SMT 实例（Intel / 大部分 AMD，ThreadsPerCore=2）：core scheduling 使实际可用算力约为 vCPU 的一半，CPU 请按 2 的倍数申请；<b>Graviton（ThreadsPerCore=1）不受影响，优先选</b>
-- 启动时延：已有节点、镜像已缓存时 Sandbox Pod 约 3.2–3.7 秒 Ready（普通 Pod 约 0.8 秒）；从 Warm Pool 认领约 0.8 秒。实测（m8g）：Sandbox Pod 3.0 秒、普通 Pod 1.0 秒、认领 ≤ 1 秒、需要新节点时约 30–70 秒
+- 启动时延：[AWS sample](https://github.com/aws-samples/sample-eks-nitro-sandbox/blob/main/examples/getting-started/warm-pool/README.md) 给出的数据为，已有节点、镜像已缓存时 Sandbox Pod 约 3.2–3.7 秒 Ready（普通 Pod 约 0.8–0.9 秒），从 Warm Pool 认领约 0.8 秒。本仓库实测（m8g）：Sandbox Pod 3.0 秒、普通 Pod 1.0 秒、认领 ≤ 1 秒、需要新节点时约 30–70 秒
 - 每个 Pod 都要设置 resources requests，否则得到很小的默认 Sandbox，exec 时可能被杀
 - Sandbox 大小由 <b>requests</b> 决定（CPU 向上取整），limits 设得更高也用不到；内存启动时一次性划走，不能超卖
 
@@ -155,7 +155,7 @@ Pod 侧写法（`runtimeClassName`、annotation）和 Agent Sandbox CRD 完全�
 | EKS Agents 参考实现 | 基于 Auto Mode，可直接用 | 需要自己改造 |
 | 费用 | EC2 + Auto Mode 每实例管理费 | 只有 EC2，但 AMI 构建和运维人力成本高 |
 
-建议：实验、跟官方参考实现、新平台用 Auto Mode；必须定制 OS / FIPS、用 Cilium、已有成熟节点运维体系时才选非 Auto Mode。
+建议：实验、跟官方参考实现、新平台用 Auto Mode；必须定制 OS、用 Cilium、已有成熟节点运维体系时才选非 Auto Mode。
 
 ## 3.2 方式 A：新建 EKS Auto Mode 集群（推荐）
 

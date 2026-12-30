@@ -25,7 +25,7 @@ Agent 与普通微服务有三点不同：
 | 方式 | 能做到 | 缺什么 |
 | --- | --- | --- |
 | Deployment | 无状态副本、滚动更新 | 会话不能绑定固定 Pod |
-| StatefulSet | 稳定标识、持久卷 | 面向一组编号副本，不适合成千上万个独立会话逐个创建、挂起、删除 |
+| StatefulSet | 稳定标识、持久卷 | 面向一组编号副本；每个会话单独创建、挂起、删除时不方便（判断） |
 | Job | 一次性任务 | 没有多轮交互、预热、挂起恢复 |
 | 直接创建 Pod + PVC | 完全可控 | 预热池、认领、过期清理、挂起恢复都要自己写 controller |
 | <b>Agent Sandbox</b> | 单 Pod 稳定标识、持久卷、Warm Pool、Suspend / Resume、定时删除 | 自己不提供隔离，要配合 RuntimeClass |
@@ -70,14 +70,14 @@ Agent 与普通微服务有三点不同：
 | <b>单会话时长</b> | 无平台固定上限；但节点会轮换（Auto Mode 最长 21 天），`shutdownTime` 由你定 | microVM 每次计算生命周期最长 8 小时，之后同一会话可在新 microVM 上继续；Instances 最长 14 天 |
 | <b>空闲处理</b> | 自己触发 Suspend | 默认空闲 15 分钟终止，可配置 |
 | <b>单会话规格</b> | 由实例规格决定 | microVM 默认 2 vCPU / 8 GB，V2 可配置到 8 vCPU / 32 GB |
-| <b>GPU</b> | Sandbox 内不支持；同集群可跑非 Sandbox 的 GPU Pod | microVM 不支持；Instances 支持 GPU 负载 |
+| <b>GPU</b> | Sandbox 内不支持；同集群可跑非 Sandbox 的 GPU Pod | 文档只说明 Instances 支持 GPU 负载 |
 | <b>冷启动</b> | 本仓库实测约 3 s，Warm Pool 认领 ≤ 1 s | V2 从快照恢复，官方称与并发和镜像大小无关；未实测 |
 | <b>持久工作区</b> | EBS / EFS / S3 Files | 会话存储（Preview，空闲 14 天过期）、EFS、S3 Files、S3 |
-| <b>网络</b> | 可以完全没有网卡；NetworkPolicy、自选 CNI | PUBLIC 或接入 VPC（ENI + security group） |
+| <b>网络</b> | 可以完全没有网卡；支持 NetworkPolicy；自选 CNI 需要非 Auto Mode 节点 | PUBLIC 或接入 VPC（ENI + security group）；Code Interpreter 另有 Sandbox 模式 |
 | <b>并发</b> | 受集群和 EC2 配额限制 | 默认每账号活跃会话 5,000（us-east-1 / us-west-2）或 2,500（其他），可申请提高 |
-| <b>计费</b> | 按节点付费，空闲的 Warm Pool 也计费；密度越高越划算 | 按秒计实际 CPU / 内存用量，等待 I/O 时 CPU 不计费；Instances 为 EC2 费用 + 管理费 |
+| <b>计费</b> | 按节点付费，空闲的 Warm Pool 也计费；节点利用率越高越划算 | 按秒计实际 CPU / 内存用量，等待 I/O 时 CPU 不计费；Instances 为 EC2 费用 + 管理费 |
 | <b>可移植性</b> | K8s API，可搬到其他云（隔离层需更换） | 镜像和代码可搬，会话与部署 API 是 AWS 专有 |
-| <b>控制粒度</b> | 节点、kernel 参数、准入、sidecar、service mesh 都可控 | 在服务提供的配置范围内 |
+| <b>控制粒度</b> | 准入、sidecar、service mesh 可控；定制节点 OS 和 kernel 需要非 Auto Mode 节点 | 在服务提供的配置范围内 |
 
 ## 5. 怎么选
 
@@ -105,10 +105,10 @@ Agent 与普通微服务有三点不同：
 - [ ] 已有 GitOps、监控告警和审计日志
 - [ ] 能管理多租户的配额与成本
 
-<b>条件二：至少有一条 AgentCore 满足不了的要求。</b>
+<b>条件二：至少有一条 AgentCore 满足不了的要求。</b>以下为作者整理，AgentCore 更新较快，决定前请核对最新文档。
 
-1. 要强制完全断网执行，或有特殊的 CNI、service mesh、sidecar、准入要求
-2. 需要 confidential 模式，对平台管理员也保密
+1. 执行环境必须完全没有网卡，或有特殊的 CNI、service mesh、sidecar、准入要求。只是要限制出网时，先评估 AgentCore Code Interpreter 的 Sandbox 模式，或 VPC 模式加 security group
+2. 需要用 confidential 模式和 KMS attestation 对平台管理员保密（查阅的 AgentCore 文档中没有看到对应能力）
 3. 需要多云 / 可移植，或必须用开源组件
 4. Agent 必须并入现有 EKS 平台，沿用同一套 GitOps、策略和监控，或要与集群内服务低延迟交互
 5. 会话时长、规格或并发超出 AgentCore 配额，且申请提高或改用 Instances 仍不够

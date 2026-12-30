@@ -28,7 +28,7 @@ flowchart TD
   D -->|是| F[Firecracker on KVM<br/>裸金属 + 自建编排]
   D -->|否| E{EKS 1.36+?}
   E -->|否| U[升级集群, 或暂用 Kata]
-  E -->|是| G{必须定制节点 OS / FIPS / Cilium?}
+  E -->|是| G{必须定制节点 OS 或用 Cilium?}
   G -->|否| N[Nitro Sandbox + Auto Mode]
   G -->|是| S[Nitro Sandbox + 自建 AMI 节点组]
 ```
@@ -73,14 +73,14 @@ Nitro Sandbox 的 guest 与节点平级；Kata 在普通 EC2 上是嵌套的 L2 
 | <b>Kubernetes 版本</b> | EKS 1.36+ | 无 EKS 特定版本门槛，以 Kata 支持范围为准 |
 | <b>EKS Auto Mode</b> | 内置，无需安装 | 不适用（判断）：Auto Mode 节点 AMI 不可变、根文件系统只读、禁止 SSH / SSM，装不了 runtime |
 | <b>安装</b> | Auto Mode 免安装；其他节点需自建 AMI | `kata-deploy` 装 shim 和 RuntimeClass；devmapper thin-pool 要自己在每个节点建好，并处理重启后的重建 |
-| <b>containerd snapshotter</b> | runtime 自带 | 必须 devmapper（Firecracker 没有文件系统共享，镜像要以块设备进入 guest） |
+| <b>containerd snapshotter</b> | Auto Mode 免配置；自建 AMI 按 EKS 文档配置 | 必须 devmapper（Firecracker 没有文件系统共享，镜像要以块设备进入 guest） |
 | <b>CRI 兼容性</b> | 有明确的[限制清单](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing-limitations.html) | Kata 文档标为 Partial；QEMU 等为 Full |
 | <b>共享文件系统</b> | EFS 可用；EBS 不能多 Pod 共享 | 不支持 virtio-fs |
 | <b>`hostNetwork`</b> | 不支持 | 不支持 |
 | <b>`volumeMounts.subPath`</b> | 取决于卷类型，见 EKS 文档 | Kata 文档标为不支持 |
 | <b>GPU / 设备直通</b> | 不支持 | 不支持；Kata + QEMU 支持 |
 | <b>运行中调整 CPU / 内存</b> | 不支持，需重建 Pod | 不支持（无 CPU / 内存 hotplug） |
-| <b>内存超卖</b> | 不支持：启动时一次性划走全部内存 | KVM 按需分配，Firecracker 层可超卖；K8s 仍按 requests 调度 |
+| <b>内存超卖</b> | 不支持：启动时一次性划走全部内存 | Firecracker on KVM 按需分配内存，VMM 层可超卖；在 Kata 上能利用多少取决于配置和 requests（判断） |
 | <b>CPU 超卖</b> | 支持，Sandbox vCPU 总和 ≤ 节点 vCPU × 5 | 支持，无此固定配额 |
 | <b>数量上限</b> | 每节点 vCPU × 5 个，且最多 896 个 | 无此固定配额，受资源限制 |
 | <b>Snapshot / pause</b> | 不支持 | Firecracker on KVM 支持，但 Kata runtime 不提供 checkpoint / restore 命令 |
@@ -88,11 +88,13 @@ Nitro Sandbox 的 guest 与节点平级；Kata 在普通 EC2 上是嵌套的 L2 
 | <b>每 Pod 网络开关</b> | annotation 去掉网卡，另有带宽、DNS、conntrack 限制 | 没有对应 annotation，用 NetworkPolicy / CNI |
 | <b>可移植性</b> | 仅 AWS | 跨云、IDC |
 | <b>支持方</b> | AWS（EKS / EC2 功能） | 社区，自己负责排障和升级 |
-| <b>附加费用</b> | Nitro Sandbox 本身不收费；用 Auto Mode 时有实例管理费 | 软件免费；嵌套虚拟化不加价；metal 规格大，起步成本高 |
+| <b>附加费用</b> | Nitro Sandbox 本身不收费；用 Auto Mode 时有实例管理费 | 软件免费；嵌套虚拟化不加价；metal 规格通常较大，起步成本高 |
 
 ## 4. 安全边界怎么看
 
-<b>Isolated 模式和 Kata 的信任模型相近。</b>EC2 文档说明 direct 模式下父实例可以读写 guest 内存，信任模型等同于嵌套虚拟机。所以不要把 isolated 模式理解成"节点管理员也看不到数据"，那是 confidential 模式。
+<b>Isolated 模式信任节点，和 Kata 类似。</b>EKS 文档说明 isolated 模式下父实例可信、guest 不可信，目标是保护节点和其他 Pod。所以不要把它理解成"节点管理员也看不到数据"，那是 confidential 模式。
+
+EC2 文档中与之相似的是 direct 模式：父实例可以读写 guest 内存，信任模型等同于嵌套虚拟机。EKS 文档没有明说 isolated 就是 direct 模式，这里只作参考。
 
 真正的差别是<b>被攻破时谁来兜底</b>：
 
@@ -101,19 +103,19 @@ Nitro Sandbox 的 guest 与节点平级；Kata 在普通 EC2 上是嵌套的 L2 
 | 容器逃逸到哪里 | guest kernel | guest kernel |
 | guest 之间的隔离由谁执行 | Nitro System | 节点的 KVM 和 kernel |
 | 谁负责给 hypervisor 打补丁 | AWS | 你（嵌套虚拟化文档明确：hypervisor、嵌套 VM 的安全由客户负责） |
-| VMM 进程仍是攻击面吗 | 是，Firecracker 仍在节点上处理虚拟设备 | 是，用 jailer 收紧 |
+| VMM 进程仍是攻击面吗 | 是，Firecracker 仍在节点上处理虚拟设备 | 是，同左；两边都可用 jailer 收紧 |
 
-一个值得注意的上游立场：Firecracker 的[生产部署建议](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md#nested-virtualization)写明，在虚拟机里运行 Firecracker（即嵌套虚拟化）没有经过充分测试，<b>生产环境建议用裸金属，或以 Nitro Sandbox 方式运行</b>。因此"Kata + Firecracker + 嵌套虚拟化"更适合开发测试；生产上选 Kata 时，优先考虑 metal，或评估 Kata 的其他 hypervisor。
+一个值得注意的上游立场：Firecracker 的[生产部署建议](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md#nested-virtualization)写明，在虚拟机里运行 Firecracker（即嵌套虚拟化）没有经过充分测试，<b>生产环境建议用裸金属，或以 Nitro Sandbox 方式运行</b>。因此"Kata + Firecracker + 嵌套虚拟化"更适合开发测试；生产上选 Kata + Firecracker 时，优先考虑 metal（判断）。
 
 ## 5. 性能与成本
 
-没有同条件数据，下面只列能确定的部分：
+没有同条件数据，下面列出文档说明和作者判断：
 
 - <b>vCPU 性能</b>：EC2 文档称 Nitro Sandbox 的 vCPU 为 EC2 实例级性能；对嵌套虚拟化，AWS 建议性能或时延敏感的负载评估裸金属
 - <b>SMT 折半</b>：Intel / 多数 AMD 上，一个物理核同一时刻只跑一个 Nitro Sandbox，可用算力约为 vCPU 的一半；Graviton 不受影响。只比 vCPU 单价会算错
 - <b>启动时延</b>：本仓库实测 Nitro Sandbox Pod 约 3 s，Warm Pool 认领 ≤ 1 s（m8g，少量手工测试）。Firecracker 官方的 < 125 ms 是 microVM 自身启动时间，不含调度、拉镜像、CNI，<b>不能和 Pod Ready 时间直接比</b>
-- <b>密度</b>：Nitro Sandbox 不能超卖内存，通常内存先成为瓶颈；大量空闲会话时，Kata / Firecracker on KVM 理论上能放更多
-- <b>裸金属的起步成本</b>：metal 只有大规格，小规模或波动大的负载利用率难保证
+- <b>密度</b>：Nitro Sandbox 不能超卖内存，通常内存先成为瓶颈；大量空闲会话时，Kata / Firecracker on KVM 理论上能放更多（判断，未测）
+- <b>裸金属的起步成本</b>：metal 规格通常较大，小规模或波动大的负载利用率难保证
 - <b>人力成本</b>：Kata 要自己维护节点镜像、devmapper、Kata / Firecracker 升级和 CVE 跟踪，对小团队往往比实例差价更大（判断）
 
 ## 6. 其他选项
