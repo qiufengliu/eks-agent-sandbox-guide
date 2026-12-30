@@ -94,7 +94,7 @@ EKS 用户指南新增了 Agents 章节，参考实现为 [aws-samples/sample-ek
 
 ## 2.1 版本、区域、实例类型
 
-- Kubernetes <b>1.36+</b>，所有商业区域
+- Kubernetes <b>1.36+</b>，所有商业区域；本文在 1.37 上实测。各版本支持情况和升级步骤见 [EKS 版本说明](eks-versions.md)
 - 节点：<b>EKS Auto Mode（推荐，零配置）</b>，或托管 / 自管节点组 + 自建 Nitro Sandbox AMI + launch template 开启 `EnclaveOptions.Enabled=true`
 - <b>Nitro Enclaves 必须开启</b>：Nitro Sandbox 是通过父实例上的 Nitro Enclaves 驱动创建的，实例启动时不开 Enclave，节点不会上报 Sandbox 容量；Auto Mode 自动开启。开启 Enclave 后不能再用嵌套虚拟化，不需要编写或运行 Enclave 应用
 - 实例类型：Nitro Enclaves 支持的实例的子集；<b>不支持 flex 和 burstable（t3 / t4g 等）</b>，各族通常不支持最小规格（如 m8i.large、m8g.medium）和 metal。新建优先选 8 代：Graviton4 m8g / c8g / r8g，x86 m8i / c8i / r8i（均在支持列表内）
@@ -276,6 +276,8 @@ spec:
 ```
 
 使用该 NodePool 的 Pod 需要加对应 toleration（`agents=true:NoSchedule`，第 4、6、7 节示例已包含）。toleration 只是允许调度，要固定到该 NodePool 需再加 `nodeSelector: { karpenter.sh/nodepool: agent-sandbox }`。镜像需要有 arm64 版本。
+
+<b>版本差异：</b>上面没有写 `disruption.consolidationPolicy`。EKS 1.37 起，Auto Mode 新建 NodePool 的默认值由 `WhenEmptyOrUnderutilized` 改为 `Balanced`；需要固定行为时显式写明。
 
 # 4. 运行第一个 Nitro Sandbox Pod
 

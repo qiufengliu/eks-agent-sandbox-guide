@@ -41,12 +41,23 @@ flowchart LR
 | --- | --- |
 | [docs/guide.md](docs/guide.md) | 完整指南：架构、限制、集群准备、安全加固、排障 |
 | [docs/lab.md](docs/lab.md) | 从建集群到清理的操作手册，含测试记录 |
+| [docs/eks-versions.md](docs/eks-versions.md) | EKS 版本要求、支持周期、1.36 / 1.37 相关变化、升级步骤 |
 | [docs/kata-comparison.md](docs/kata-comparison.md) | 与 Kata + Firecracker 的对比、决策树、迁移清单 |
 | [docs/threat-model.md](docs/threat-model.md) | 各项控制能防什么、不能防什么，上线前检查 |
 | [manifests/lab](manifests/lab) | Lab 用的 manifest（namespace `sandbox-test`） |
 | [manifests/hardening](manifests/hardening) | 准入策略、RBAC、NetworkPolicy（namespace `agents` / `agents-execution`） |
 | [manifests/comparison](manifests/comparison) | Nitro Sandbox 与 Kata + Firecracker 的等价模板 |
 | [scripts/measure-startup.sh](scripts/measure-startup.sh) | 测量不同 RuntimeClass 的 Pod 启动时延 |
+
+## EKS 版本
+
+| EKS 版本 | 能否使用 Nitro Sandbox |
+| --- | --- |
+| **1.37** | ✅ 推荐，本仓库在此版本实测 |
+| **1.36** | ✅ 官方最低版本，本仓库未实测 |
+| 1.35 及以下 | ❌ 先升级，或暂用 Kata |
+
+支持周期、版本差异和升级步骤见 [EKS 版本说明](docs/eks-versions.md)。
 
 ## 选 Nitro Sandbox 还是 Kata + Firecracker？
 
@@ -105,7 +116,7 @@ sed "s/SHUTDOWN_TIME/$DEADLINE/" manifests/lab/05-claim.yaml.tmpl | kubectl appl
 | Resume（patch → Ready，含 EBS attach） | 约 16 s |
 | `network-isolated` Pod 出网 | `Network is unreachable` |
 
-未实测：CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、Kata（对比内容来自公开文档）、v1.0.14 及以上版本。
+未实测：EKS 1.36、CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、Kata（对比内容来自公开文档）、v1.0.14 及以上版本。
 
 ## 容易踩的坑
 
