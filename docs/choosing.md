@@ -75,9 +75,20 @@ Agent 与普通微服务有三点不同：
 
 ## 5. 什么场景选 AgentCore
 
+<b>首要条件是团队能力：EKS + Agent Sandbox 适合有成熟 K8s 运维经验的公司。</b>Auto Mode 减轻了节点运维，但控制器升级、准入策略、网络策略、容量和排障仍要自己负责，而且这里的配置错误会直接变成安全问题，例如漏打 namespace 标签，不可信代码就会跑在共享 kernel 上。
+
+可以用下面几条自查，多数做不到时建议先用 AgentCore：
+
+- [ ] 已在生产环境运行 K8s，有专人负责和值班
+- [ ] 能按期升级集群版本、add-on 和第三方控制器（CRD）
+- [ ] 熟悉 RBAC、NetworkPolicy、准入策略，并有验证手段
+- [ ] 会排查调度、Karpenter 扩缩容、CNI、CSI 问题
+- [ ] 已有 GitOps、监控告警和审计日志
+- [ ] 能管理多租户的配额与成本
+
 <b>优先选 AgentCore：</b>
 
-1. <b>没有 Kubernetes 平台团队</b>，或不想为 Agent 单独建一个集群
+1. <b>缺少成熟的 K8s 运维经验</b>，或不想为 Agent 单独建一个集群
 2. <b>要尽快上线</b>：会话隔离、身份、记忆、可观测都有现成服务
 3. <b>流量低、波动大，或等待时间长</b>：按实际用量计费，没有常驻节点和预热池
 4. <b>只缺一个代码执行沙箱</b>：直接用 Code Interpreter，Agent 本身在哪里运行都行
@@ -86,7 +97,7 @@ Agent 与普通微服务有三点不同：
 
 <b>优先选 EKS + Agent Sandbox：</b>
 
-1. <b>已有成熟的 EKS 平台</b>，Agent 要沿用现有 GitOps、策略、监控和值班体系
+1. <b>有成熟的 K8s 运维经验和 EKS 平台</b>，Agent 要沿用现有 GitOps、策略、监控和值班体系
 2. <b>要强制完全断网执行</b>，或有特殊的 CNI、service mesh、sidecar、准入要求
 3. <b>会话长期在线，且要自己控制何时中断</b>
 4. <b>规模大且负载平稳</b>：节点利用率高时，按节点付费通常更划算（判断，需用自己的数据测算）
@@ -97,10 +108,10 @@ Agent 与普通微服务有三点不同：
 ```mermaid
 flowchart TD
   A[要运行 Agent] --> B{会执行模型生成的代码<br/>或不可信代码?}
-  B -->|否| C{已有 EKS 平台?}
+  B -->|否| C{有成熟的 K8s 运维经验<br/>和 EKS 平台?}
   C -->|是| D[Deployment + isolated-sandbox]
   C -->|否| R[AgentCore Runtime]
-  B -->|是| E{有 K8s 平台团队?}
+  B -->|是| E{有成熟的 K8s 运维经验?}
   E -->|否| F[AgentCore Runtime<br/>+ Code Interpreter]
   E -->|是| G{需要完全断网 / 自定义策略<br/>/ confidential / 可移植?}
   G -->|是| H[EKS + Nitro Sandbox<br/>+ Agent Sandbox]

@@ -54,9 +54,11 @@ flowchart LR
 
 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html) 是托管方案，同样为每个会话提供独立 microVM，但不需要管理集群。
 
+**首先看团队：EKS + Agent Sandbox 适合有成熟 K8s 运维经验的公司。** 没有这个基础时，建议先用 AgentCore。
+
 | 更适合 EKS + Agent Sandbox | 更适合 AgentCore |
 | --- | --- |
-| 已有 EKS 平台和团队 | 没有 K8s 团队，或要尽快上线 |
+| 有成熟的 K8s 运维经验和 EKS 平台 | 缺少 K8s 运维经验，或要尽快上线 |
 | 要强制断网、自定义网络或准入策略 | 只缺代码执行沙箱或托管浏览器 |
 | 负载平稳、节点利用率高 | 流量低、波动大、等待时间长 |
 | 需要可移植或 confidential 模式 | 希望身份、记忆、可观测都用现成服务 |
