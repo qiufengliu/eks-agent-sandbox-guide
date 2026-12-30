@@ -14,7 +14,7 @@
 | 需要 snapshot / restore、pause / resume，或内存超卖 | <b>直接用 Firecracker on KVM</b>（裸金属），自己做编排 |
 | 集群版本低于 1.36，短期不能升级 | <b>Kata</b>，或先升级集群 |
 | 已有稳定运行的 Kata 平台 | 不必急着迁；先用第 7 节的方法对比再决定 |
-| 不想管节点和集群 | 考虑 [AWS Lambda MicroVMs](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html) 等托管方案 |
+| 不想管节点和集群 | 考虑 AgentCore 等托管方案，见[背景与选型](choosing.md) |
 
 ```mermaid
 flowchart TD

@@ -79,6 +79,8 @@ EKS 用户指南新增了 Agents 章节，参考实现为 [aws-samples/sample-ek
 
 <b>注意：</b>参考实现里的 Terraform / GitOps 模板和大部分开源组件不在 EKS 支持范围内，只是示例；EKS Auto Mode、EKS Capabilities、Pod Identity、Nitro Sandbox 这些功能本身受支持。
 
+为什么用 Agent Sandbox 而不是原生 K8s 对象、什么场景改用 AgentCore，见[背景与选型](choosing.md)。
+
 ## 1.5 与 Kata + Firecracker 的区别
 
 两者都用 Firecracker 为每个 Pod 启动一个 microVM，区别在隔离由谁执行：Kata + Firecracker 靠节点上的 KVM，普通 EC2 节点需要嵌套虚拟化（仅 Intel）或直接用 bare metal；Nitro Sandbox 由 Nitro System 执行，microVM 与节点平级。

@@ -39,6 +39,7 @@ flowchart LR
 
 | 路径 | 说明 |
 | --- | --- |
+| [docs/choosing.md](docs/choosing.md) | 背景与选型：为什么用 Agent Sandbox，什么场景选 AgentCore，混合用法 |
 | [docs/guide.md](docs/guide.md) | 完整指南：架构、限制、集群准备、安全加固、排障 |
 | [docs/lab.md](docs/lab.md) | 从建集群到清理的操作手册，含测试记录 |
 | [docs/eks-versions.md](docs/eks-versions.md) | EKS 版本要求、支持周期、1.36 / 1.37 相关变化、升级步骤 |
@@ -48,6 +49,19 @@ flowchart LR
 | [manifests/hardening](manifests/hardening) | 准入策略、RBAC、NetworkPolicy（namespace `agents` / `agents-execution`） |
 | [manifests/comparison](manifests/comparison) | Nitro Sandbox 与 Kata + Firecracker 的等价模板 |
 | [scripts/measure-startup.sh](scripts/measure-startup.sh) | 测量不同 RuntimeClass 的 Pod 启动时延 |
+
+## 用 EKS + Agent Sandbox，还是 AgentCore？
+
+[Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html) 是托管方案，同样为每个会话提供独立 microVM，但不需要管理集群。
+
+| 更适合 EKS + Agent Sandbox | 更适合 AgentCore |
+| --- | --- |
+| 已有 EKS 平台和团队 | 没有 K8s 团队，或要尽快上线 |
+| 要强制断网、自定义网络或准入策略 | 只缺代码执行沙箱或托管浏览器 |
+| 负载平稳、节点利用率高 | 流量低、波动大、等待时间长 |
+| 需要可移植或 confidential 模式 | 希望身份、记忆、可观测都用现成服务 |
+
+两者可以混用，例如 Agent 跑在 EKS，代码执行交给 AgentCore Code Interpreter。详见[背景与选型](docs/choosing.md)。
 
 ## EKS 版本
 
@@ -116,7 +130,7 @@ sed "s/SHUTDOWN_TIME/$DEADLINE/" manifests/lab/05-claim.yaml.tmpl | kubectl appl
 | Resume（patch → Ready，含 EBS attach） | 约 16 s |
 | `network-isolated` Pod 出网 | `Network is unreachable` |
 
-未实测：EKS 1.36、CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、Kata（对比内容来自公开文档）、v1.0.14 及以上版本。
+未实测：EKS 1.36、CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、Kata 和 AgentCore（对比内容来自公开文档）、v1.0.14 及以上版本。
 
 ## 容易踩的坑
 
