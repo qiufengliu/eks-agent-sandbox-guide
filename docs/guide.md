@@ -79,7 +79,7 @@ EKS 用户指南新增了 Agents 章节，参考实现为 [aws-samples/sample-ek
 
 <b>注意：</b>参考实现里的 Terraform / GitOps 模板和大部分开源组件不在 EKS 支持范围内，只是示例；EKS Auto Mode、EKS Capabilities、Pod Identity、Nitro Sandbox 这些功能本身受支持。
 
-为什么用 Agent Sandbox 而不是原生 K8s 对象、什么场景改用 AgentCore，见[背景与选型](choosing.md)。
+<b>选型前提：</b>在 AWS 上默认选 AgentCore；公司有成熟的 K8s 运维经验，且有 AgentCore 满足不了的要求时，再用本文方案。见[背景与选型](choosing.md)。
 
 ## 1.5 与 Kata + Firecracker 的区别
 

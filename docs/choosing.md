@@ -1,6 +1,12 @@
-# 背景与选型：Agent Sandbox、AgentCore，还是都用
+# 背景与选型：AgentCore 与 EKS + Agent Sandbox
 
 更新日期：2026-12-30。配额、区域等信息来自 AWS 公开文档，会持续变化；标注"判断"的是作者结论。本仓库没有实测 AgentCore。
+
+## 结论
+
+- <b>在 AWS 上默认选 AgentCore</b>（选型建议，属作者判断）：每会话 microVM 隔离，不用管集群，按实际用量计费
+- <b>EKS + Agent Sandbox 是有明确理由时的选择</b>：公司有成熟的 K8s 运维经验，<b>并且</b>有 AgentCore 满足不了的要求（见第 5 节）
+- 只有部分要求不满足时，先考虑混用（见第 6 节），不必整体自建
 
 ## 1. 为什么 Agent 需要专门的运行环境
 
@@ -14,7 +20,7 @@ Agent 与普通微服务有三点不同：
 
 第一点是<b>隔离</b>问题，后两点是<b>生命周期</b>问题。在 EKS 上分别由 Nitro Sandbox 和 Agent Sandbox 解决；AgentCore 则把两者打包成托管服务。
 
-## 2. 为什么选 Agent Sandbox，而不是原生 K8s 对象
+## 2. 在 K8s 上，为什么选 Agent Sandbox 而不是原生对象
 
 | 方式 | 能做到 | 缺什么 |
 | --- | --- | --- |
@@ -73,11 +79,24 @@ Agent 与普通微服务有三点不同：
 | <b>可移植性</b> | K8s API，可搬到其他云（隔离层需更换） | 镜像和代码可搬，会话与部署 API 是 AWS 专有 |
 | <b>控制粒度</b> | 节点、kernel 参数、准入、sidecar、service mesh 都可控 | 在服务提供的配置范围内 |
 
-## 5. 什么场景选 AgentCore
+## 5. 怎么选
 
-<b>首要条件是团队能力：EKS + Agent Sandbox 适合有成熟 K8s 运维经验的公司。</b>Auto Mode 减轻了节点运维，但控制器升级、准入策略、网络策略、容量和排障仍要自己负责，而且这里的配置错误会直接变成安全问题，例如漏打 namespace 标签，不可信代码就会跑在共享 kernel 上。
+### 默认：AgentCore
 
-可以用下面几条自查，多数做不到时建议先用 AgentCore：
+没有下面列出的特殊要求时，直接用 AgentCore。以下场景优势尤其明显：
+
+1. <b>要尽快上线</b>：会话隔离、身份、记忆、可观测都有现成服务
+2. <b>流量低、波动大，或等待时间长</b>：按实际用量计费，没有常驻节点和预热池
+3. <b>只缺一个代码执行沙箱</b>：直接用 Code Interpreter，Agent 本身在哪里运行都行
+4. <b>要让 Agent 操作网页</b>：Browser 免去自己维护浏览器集群
+5. <b>突发会话多、镜像又大</b>：V2 的快照启动不受镜像大小影响，不必估算 Warm Pool 容量
+6. <b>缺少成熟的 K8s 运维经验</b>
+
+### 例外：EKS + Agent Sandbox
+
+<b>两个条件要同时满足。</b>
+
+<b>条件一：公司有成熟的 K8s 运维经验。</b>Auto Mode 减轻了节点运维，但控制器升级、准入策略、网络策略、容量和排障仍要自己负责，而且这里的配置错误会直接变成安全问题，例如漏打 namespace 标签，不可信代码就可能跑在共享 kernel 上。自查：
 
 - [ ] 已在生产环境运行 K8s，有专人负责和值班
 - [ ] 能按期升级集群版本、add-on 和第三方控制器（CRD）
@@ -86,38 +105,29 @@ Agent 与普通微服务有三点不同：
 - [ ] 已有 GitOps、监控告警和审计日志
 - [ ] 能管理多租户的配额与成本
 
-<b>优先选 AgentCore：</b>
+<b>条件二：至少有一条 AgentCore 满足不了的要求。</b>
 
-1. <b>缺少成熟的 K8s 运维经验</b>，或不想为 Agent 单独建一个集群
-2. <b>要尽快上线</b>：会话隔离、身份、记忆、可观测都有现成服务
-3. <b>流量低、波动大，或等待时间长</b>：按实际用量计费，没有常驻节点和预热池
-4. <b>只缺一个代码执行沙箱</b>：直接用 Code Interpreter，Agent 本身在哪里运行都行
-5. <b>要让 Agent 操作网页</b>：Browser 免去自己维护浏览器集群
-6. <b>突发会话多、镜像又大</b>：V2 的快照启动不受镜像大小影响，不必估算 Warm Pool 容量
+1. 要强制完全断网执行，或有特殊的 CNI、service mesh、sidecar、准入要求
+2. 需要 confidential 模式，对平台管理员也保密
+3. 需要多云 / 可移植，或必须用开源组件
+4. Agent 必须并入现有 EKS 平台，沿用同一套 GitOps、策略和监控，或要与集群内服务低延迟交互
+5. 会话时长、规格或并发超出 AgentCore 配额，且申请提高或改用 Instances 仍不够
+6. 规模大且负载平稳，用自己的数据测算后确认 EKS 更划算
+7. 目标区域没有所需的 AgentCore 组件，而 EKS Nitro Sandbox 可用
 
-<b>优先选 EKS + Agent Sandbox：</b>
-
-1. <b>有成熟的 K8s 运维经验和 EKS 平台</b>，Agent 要沿用现有 GitOps、策略、监控和值班体系
-2. <b>要强制完全断网执行</b>，或有特殊的 CNI、service mesh、sidecar、准入要求
-3. <b>会话长期在线，且要自己控制何时中断</b>
-4. <b>规模大且负载平稳</b>：节点利用率高时，按节点付费通常更划算（判断，需用自己的数据测算）
-5. <b>需要多云 / 可移植</b>，或必须用开源组件
-6. <b>Agent 要与集群内服务低延迟交互</b>
-7. <b>需要 confidential 模式</b>，对平台管理员也保密
+只满足条件一，不足以成为自建的理由：有 EKS 团队，也可以默认用 AgentCore。只满足条件二而缺少运维经验时，先考虑混用，或先补齐平台能力。
 
 ```mermaid
 flowchart TD
-  A[要运行 Agent] --> B{会执行模型生成的代码<br/>或不可信代码?}
-  B -->|否| C{有成熟的 K8s 运维经验<br/>和 EKS 平台?}
-  C -->|是| D[Deployment + isolated-sandbox]
-  C -->|否| R[AgentCore Runtime]
-  B -->|是| E{有成熟的 K8s 运维经验?}
-  E -->|否| F[AgentCore Runtime<br/>+ Code Interpreter]
-  E -->|是| G{需要完全断网 / 自定义策略<br/>/ confidential / 可移植?}
-  G -->|是| H[EKS + Nitro Sandbox<br/>+ Agent Sandbox]
-  G -->|否| I{负载平稳且利用率高?}
-  I -->|是| H
-  I -->|否| J[混合: EKS 跑 Agent<br/>AgentCore 提供托管组件]
+  A[在 AWS 上运行 Agent] --> B{有 AgentCore<br/>满足不了的要求?}
+  B -->|没有| R[默认: AgentCore]
+  B -->|有| C{混用能解决?}
+  C -->|能| M[混合: Agent 在 EKS<br/>其余用 AgentCore 组件]
+  C -->|不能| D{有成熟的 K8s 运维经验?}
+  D -->|没有| P[先补齐平台能力<br/>或调整要求]
+  D -->|有| E{会执行不可信代码<br/>或需要会话生命周期管理?}
+  E -->|是| H[EKS + Nitro Sandbox<br/>+ Agent Sandbox]
+  E -->|否| G[Deployment<br/>+ isolated-sandbox]
 ```
 
 ## 6. 不是二选一：常见的混合用法
@@ -128,7 +138,7 @@ AgentCore 各组件可以独立使用，EKS 官方参考架构的 AWS services �
 | --- | --- |
 | Agent 在 EKS，代码执行交给 Code Interpreter | 已有 EKS，但不想自己维护 execution tier 和 Warm Pool |
 | Agent 与 Sandbox 都在 EKS，Gateway / Memory / Observability 用 AgentCore | 要控制计算和网络，外围组件想用托管 |
-| 先用 AgentCore Runtime 上线，规模稳定后再评估迁到 EKS | 早期产品 |
+| 先用 AgentCore Runtime 上线，出现明确的限制或成本依据后再评估 EKS | 大多数新项目 |
 
 为以后迁移留余地：Agent 做成标准容器镜像，会话状态放到外部存储，把"创建会话 / 执行代码 / 销毁会话"封装成一个内部接口，不让业务代码直接依赖 `SandboxClaim` 或 AgentCore SDK。
 

@@ -39,7 +39,7 @@ flowchart LR
 
 | 路径 | 说明 |
 | --- | --- |
-| [docs/choosing.md](docs/choosing.md) | 背景与选型：为什么用 Agent Sandbox，什么场景选 AgentCore，混合用法 |
+| [docs/choosing.md](docs/choosing.md) | 背景与选型：默认选 AgentCore，什么情况下改用 EKS + Agent Sandbox，混合用法 |
 | [docs/guide.md](docs/guide.md) | 完整指南：架构、限制、集群准备、安全加固、排障 |
 | [docs/lab.md](docs/lab.md) | 从建集群到清理的操作手册，含测试记录 |
 | [docs/eks-versions.md](docs/eks-versions.md) | EKS 版本要求、支持周期、1.36 / 1.37 相关变化、升级步骤 |
@@ -50,18 +50,20 @@ flowchart LR
 | [manifests/comparison](manifests/comparison) | Nitro Sandbox 与 Kata + Firecracker 的等价模板 |
 | [scripts/measure-startup.sh](scripts/measure-startup.sh) | 测量不同 RuntimeClass 的 Pod 启动时延 |
 
-## 用 EKS + Agent Sandbox，还是 AgentCore？
+## 先看：是否应该用 AgentCore
 
-[Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html) 是托管方案，同样为每个会话提供独立 microVM，但不需要管理集群。
+**在 AWS 上运行 Agent，默认选 [Amazon Bedrock AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)。** 它同样为每个会话提供独立 microVM，但不需要管理集群。
 
-**首先看团队：EKS + Agent Sandbox 适合有成熟 K8s 运维经验的公司。** 没有这个基础时，建议先用 AgentCore。
+**同时满足以下两条，再选 EKS + Agent Sandbox（本仓库的内容）：**
 
-| 更适合 EKS + Agent Sandbox | 更适合 AgentCore |
-| --- | --- |
-| 有成熟的 K8s 运维经验和 EKS 平台 | 缺少 K8s 运维经验，或要尽快上线 |
-| 要强制断网、自定义网络或准入策略 | 只缺代码执行沙箱或托管浏览器 |
-| 负载平稳、节点利用率高 | 流量低、波动大、等待时间长 |
-| 需要可移植或 confidential 模式 | 希望身份、记忆、可观测都用现成服务 |
+1. 公司有成熟的 K8s 运维经验
+2. 有 AgentCore 满足不了的明确要求，例如：
+   - 强制完全断网，或自定义 CNI、准入策略、service mesh
+   - 需要 confidential 模式，对平台管理员也保密
+   - 需要跨云可移植，或必须使用开源组件
+   - Agent 必须并入现有 EKS 平台统一治理
+   - 负载大且平稳，测算后确认 EKS 更划算
+   - 目标区域没有所需的 AgentCore 组件
 
 两者可以混用，例如 Agent 跑在 EKS，代码执行交给 AgentCore Code Interpreter。详见[背景与选型](docs/choosing.md)。
 
@@ -76,6 +78,8 @@ flowchart LR
 支持周期、版本差异和升级步骤见 [EKS 版本说明](docs/eks-versions.md)。
 
 ## 选 Nitro Sandbox 还是 Kata + Firecracker？
+
+以下对比的前提是已决定在 K8s 上自建。
 
 两边都用 Firecracker，差别在隔离由谁执行：Nitro Sandbox 是 Nitro System，Kata 是节点上的 KVM。
 
