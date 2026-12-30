@@ -1,0 +1,44 @@
+# Kata + Firecracker（未实测）：需先安装 Kata 和 kata-fc RuntimeClass。
+# network-isolated annotation 对 Kata 无效，断网靠下面的 NetworkPolicy，且要求 CNI 强制执行
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: exec-kata-fc
+  namespace: sandbox-test
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels: { app: exec-kata-fc }
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+    spec:
+      runtimeClassName: kata-fc
+      automountServiceAccountToken: false
+      containers:
+        - name: exec
+          image: public.ecr.aws/docker/library/python:3.12-slim
+          command: ["sleep", "infinity"]
+          resources:
+            requests: { cpu: "2", memory: 1Gi }
+            limits: { cpu: "2", memory: 1Gi }
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: exec-kata-fc
+  namespace: sandbox-test
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: exec-kata-fc
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: exec-kata-fc-deny-all
+  namespace: sandbox-test
+spec:
+  podSelector:
+    matchLabels: { app: exec-kata-fc }
+  policyTypes: ["Ingress", "Egress"]

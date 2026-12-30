@@ -1,0 +1,33 @@
+# Nitro Sandbox：annotation 去掉网卡
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: exec-nitro
+  namespace: sandbox-test
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      annotations:
+        sandbox.amazonaws.com/network-isolated: "true"
+        karpenter.sh/do-not-disrupt: "true"
+    spec:
+      runtimeClassName: isolated-sandbox
+      automountServiceAccountToken: false
+      containers:
+        - name: exec
+          image: public.ecr.aws/docker/library/python:3.12-slim
+          command: ["sleep", "infinity"]
+          resources:
+            requests: { cpu: "2", memory: 1Gi }
+            limits: { cpu: "2", memory: 1Gi }
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: exec-nitro
+  namespace: sandbox-test
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: exec-nitro

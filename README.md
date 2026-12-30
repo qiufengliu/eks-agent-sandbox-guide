@@ -39,10 +39,29 @@ flowchart LR
 
 | 路径 | 说明 |
 | --- | --- |
-| [docs/guide.md](docs/guide.md) | 完整指南：架构、与 Kata 的对比、限制、集群准备、安全加固、排障 |
+| [docs/guide.md](docs/guide.md) | 完整指南：架构、限制、集群准备、安全加固、排障 |
 | [docs/lab.md](docs/lab.md) | 从建集群到清理的操作手册，含测试记录 |
+| [docs/kata-comparison.md](docs/kata-comparison.md) | 与 Kata + Firecracker 的对比、决策树、迁移清单 |
+| [docs/threat-model.md](docs/threat-model.md) | 各项控制能防什么、不能防什么，上线前检查 |
 | [manifests/lab](manifests/lab) | Lab 用的 manifest（namespace `sandbox-test`） |
 | [manifests/hardening](manifests/hardening) | 准入策略、RBAC、NetworkPolicy（namespace `agents` / `agents-execution`） |
+| [manifests/comparison](manifests/comparison) | Nitro Sandbox 与 Kata + Firecracker 的等价模板 |
+| [scripts/measure-startup.sh](scripts/measure-startup.sh) | 测量不同 RuntimeClass 的 Pod 启动时延 |
+
+## 选 Nitro Sandbox 还是 Kata + Firecracker？
+
+两边都用 Firecracker，差别在隔离由谁执行：Nitro Sandbox 是 Nitro System，Kata 是节点上的 KVM。
+
+| | Nitro Sandbox | Kata + Firecracker |
+| --- | --- | --- |
+| 节点 | 普通 Nitro 实例，含 Graviton | metal，或 Intel 嵌套虚拟化 |
+| EKS Auto Mode | 内置 | 不适用 |
+| 运维 | AWS 负责（Auto Mode） | 自己维护 devmapper、runtime 和补丁 |
+| 机密计算 | confidential 模式 + KMS attestation | 不支持 |
+| 内存超卖 | 不支持 | 支持 |
+| 可移植性 | 仅 AWS | 跨云、IDC |
+
+**简单判断：** 只在 EKS 上跑就选 Nitro Sandbox；要跨云或集群低于 1.36 选 Kata；要 GPU 选 Kata + QEMU；要内存快照直接用 Firecracker on KVM。Firecracker 官方不建议在生产中用嵌套虚拟化运行。依据和细节见[完整对比](docs/kata-comparison.md)。
 
 ## 快速开始
 
@@ -86,7 +105,7 @@ sed "s/SHUTDOWN_TIME/$DEADLINE/" manifests/lab/05-claim.yaml.tmpl | kubectl appl
 | Resume（patch → Ready，含 EBS attach） | 约 16 s |
 | `network-isolated` Pod 出网 | `Network is unreachable` |
 
-未实测：CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、v1.0.14 及以上版本。
+未实测：CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、Kata（对比内容来自公开文档）、v1.0.14 及以上版本。
 
 ## 容易踩的坑
 

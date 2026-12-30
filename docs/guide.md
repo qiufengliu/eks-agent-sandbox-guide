@@ -81,28 +81,14 @@ EKS 用户指南新增了 Agents 章节，参考实现为 [aws-samples/sample-ek
 
 ## 1.5 与 Kata + Firecracker 的区别
 
-两者都是每个 Pod 一个 Firecracker microVM，区别在底层由谁隔离：Kata + Firecracker 走节点上的 KVM，EC2 虚拟机节点需要嵌套虚拟化（或直接用 bare metal）；Nitro Sandbox 走 Nitro Enclaves driver，microVM 与父实例平级，由 Nitro Hypervisor 隔离。
+两者都用 Firecracker 为每个 Pod 启动一个 microVM，区别在隔离由谁执行：Kata + Firecracker 靠节点上的 KVM，普通 EC2 节点需要嵌套虚拟化（仅 Intel）或直接用 bare metal；Nitro Sandbox 由 Nitro System 执行，microVM 与节点平级。
 
-| 维度 | Nitro Sandbox | Kata + Firecracker |
-| --- | --- | --- |
-| 隔离边界 | Nitro Hypervisor | 节点的 KVM |
-| 节点 | 多数 Nitro 机型，含 Graviton、AMD；不支持 flex 和 metal | metal，或开启嵌套虚拟化的实例（仅 Intel） |
-| EKS Auto Mode | 内置 | 不适用：需定制节点 OS（\*） |
-| 自管节点运维 | 自建 AMI + Enclave + mempool | 自装 Kata + devmapper snapshotter |
-| 机密计算 | confidential 模式 + KMS attestation | 该组合没有对应的 Nitro / KMS attestation |
-| 共享存储 | EFS，在 guest 内挂载 | 不支持 virtio-fs，以块设备为主 |
-| GPU 直通 / 在线调整 CPU、内存 | 不支持 | 不支持；需要 GPU 可换 Kata + QEMU |
-| Snapshot / pause | 不支持 | Firecracker on KVM 支持，但通常要绕过 Kata 直接使用（\*） |
-| 密度上限 | 每 vCPU 最多 5 个，单实例最多 896 个 | 无此固定配额，受 CPU / 内存限制（\*） |
-| 可移植性 | 仅 AWS | 跨云、IDC |
-
-（\*）为推断，未逐项查证，也没有做过 Kata 对照实测。
-
-- EKS 上跑 Agent：选 Nitro Sandbox + Auto Mode；多云 / IDC、K8s 低于 1.36、需要 GPU：选 Kata
-- Agent Sandbox CRD 对两者都适用，主要改 `runtimeClassName`；`sandbox.amazonaws.com/` annotation 只对 Nitro Sandbox 生效，Kata 上断网要另做
+- EKS 上跑 Agent：默认选 Nitro Sandbox + Auto Mode
+- 多云 / IDC，或 K8s 低于 1.36：选 Kata；需要 GPU：Kata + QEMU
+- 需要 snapshot / pause 或内存超卖：直接用 Firecracker on KVM
 - 开启嵌套虚拟化的实例不能用 Nitro Sandbox，两者要分开节点组
 
-参考：[Amazon EC2 Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html)、[Kata Containers virtualization](https://github.com/kata-containers/kata-containers/blob/main/docs/design/virtualization.md)
+完整的能力对比、安全边界、决策树和迁移清单见 [Nitro Sandbox 与 Kata + Firecracker：对比与选型](kata-comparison.md)。
 
 # 2. 前提条件与限制
 
@@ -127,6 +113,7 @@ kubectl get nodes -L eks.amazonaws.com/nitro-sandbox,node.kubernetes.io/instance
 - SMT 实例（Intel / 大部分 AMD，ThreadsPerCore=2）：core scheduling 使实际可用算力约为 vCPU 的一半，CPU 请按 2 的倍数申请；<b>Graviton（ThreadsPerCore=1）不受影响，优先选</b>
 - 启动时延：已有节点、镜像已缓存时 Sandbox Pod 约 3.2–3.7 秒 Ready（普通 Pod 约 0.8 秒）；从 Warm Pool 认领约 0.8 秒。实测（m8g）：Sandbox Pod 3.0 秒、普通 Pod 1.0 秒、认领 ≤ 1 秒、需要新节点时约 30–70 秒
 - 每个 Pod 都要设置 resources requests，否则得到很小的默认 Sandbox，exec 时可能被杀
+- Sandbox 大小由 <b>requests</b> 决定（CPU 向上取整），limits 设得更高也用不到；内存启动时一次性划走，不能超卖
 
 ## 2.3 主要功能限制
 
@@ -585,6 +572,8 @@ kubectl -n agents-execution delete sandboxclaim session-1234
 - 镜像：执行层镜像要预装全部依赖（network-isolated 的 Sandbox 无法 `pip install`）；用 m8g 时需要 arm64 / 多架构镜像（`docker buildx build --platform linux/amd64,linux/arm64`）；模型生成的代码在运行时通过 exec / cp 送入，不需要打包
 
 # 8. 安全加固
+
+各项控制分别防什么、不防什么，见[威胁模型](threat-model.md)。
 
 ## 8.1 准入策略：Agent 命名空间强制 Sandbox
 
