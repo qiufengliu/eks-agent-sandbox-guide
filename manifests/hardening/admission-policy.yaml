@@ -1,0 +1,62 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: agents-sandbox-required
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: runtimeClass
+      expression: "has(object.spec.runtimeClassName) ? object.spec.runtimeClassName : ''"
+  validations:
+    - expression: "variables.runtimeClass in ['isolated-sandbox', 'confidential-sandbox']"
+      message: "pod must set spec.runtimeClassName to isolated-sandbox"
+    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+    - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+    - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: agents-sandbox-required
+spec:
+  policyName: agents-sandbox-required
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        eks-agents/admission: enforce
+---
+# 仅 Execution 命名空间：强制无网卡（Reasoning tier 需要网络，不能套用）
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: agents-network-isolated-required
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "has(object.metadata.annotations) && 'sandbox.amazonaws.com/network-isolated' in object.metadata.annotations && object.metadata.annotations['sandbox.amazonaws.com/network-isolated'] == 'true'"
+      message: "pod must set annotation sandbox.amazonaws.com/network-isolated to \"true\""
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: agents-network-isolated-required
+spec:
+  policyName: agents-network-isolated-required
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: agents-execution

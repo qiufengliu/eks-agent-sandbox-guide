@@ -1,0 +1,106 @@
+# EKS Agent Sandbox Guide
+
+在 Amazon EKS 上用 **Nitro Sandbox + Agent Sandbox** 隔离运行 AI Agent 和模型生成代码：原理、实操步骤、可直接 apply 的 manifest，以及实测数据。
+
+> A hands-on guide (in Chinese) to running AI agents and untrusted, model-generated code on Amazon EKS with Nitro Sandbox isolation and the Kubernetes Agent Sandbox controller.
+
+## 背景
+
+Agent 会执行模型生成的代码，这些代码应视为不可信。普通 Pod 与同节点的其他 Pod 共享 Linux kernel，一次容器逃逸就可能影响节点和其他租户。同时，Agent 会话有自己的生命周期：要快速启动、空闲时挂起、到期后回收，Deployment / Job 都不完全合适。
+
+EKS 上有两个互补的组件，名字相近但职责不同：
+
+| 组件 | 解决的问题 | 用法 |
+| --- | --- | --- |
+| **Nitro Sandbox**（EC2 / EKS 功能） | 隔离：每个 Pod 一个 Firecracker microVM，独立 guest kernel | `runtimeClassName: isolated-sandbox` |
+| **Agent Sandbox**（[kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)） | 生命周期：Warm Pool、Suspend / Resume、到期删除 | `Sandbox` / `SandboxClaim` 等 CRD |
+
+## 推荐架构
+
+```mermaid
+flowchart LR
+  U[用户会话] --> R
+  subgraph EKS[EKS Auto Mode]
+    subgraph A[namespace: agents]
+      R["Reasoning tier<br/>isolated-sandbox<br/>独立 IAM role"]
+    end
+    subgraph X[namespace: agents-execution]
+      P[SandboxWarmPool] -->|认领| S["Execution tier<br/>isolated-sandbox<br/>无网卡 / 无 AWS 身份 / 无 K8s Token"]
+    end
+    R -->|创建 SandboxClaim| P
+    R -->|exec 送入代码| S
+  end
+  R -->|仅放行 DNS + 批准的 endpoint| B[Gateway / Amazon Bedrock]
+```
+
+负责推理的一层有身份和受限网络，执行代码的一层什么都没有。
+
+## 内容
+
+| 路径 | 说明 |
+| --- | --- |
+| [docs/guide.md](docs/guide.md) | 完整指南：架构、与 Kata 的对比、限制、集群准备、安全加固、排障 |
+| [docs/lab.md](docs/lab.md) | 从建集群到清理的操作手册，含测试记录 |
+| [manifests/lab](manifests/lab) | Lab 用的 manifest（namespace `sandbox-test`） |
+| [manifests/hardening](manifests/hardening) | 准入策略、RBAC、NetworkPolicy（namespace `agents` / `agents-execution`） |
+
+## 快速开始
+
+前提：Kubernetes 1.36+ 的 EKS Auto Mode 集群（创建步骤见 [Lab 第 2–3 节](docs/lab.md)），请使用非生产账号。以下操作会拉起 EC2 和 EBS 并产生费用。
+
+```shell
+kubectl get runtimeclass          # 应有 isolated-sandbox / confidential-sandbox
+
+# 1. NodePool 和对比 Pod
+kubectl create ns sandbox-test
+kubectl apply -f manifests/lab/01-nodepool.yaml
+kubectl -n sandbox-test apply -f manifests/lab/02-hello.yaml
+kubectl -n sandbox-test wait pod --all --for=condition=Ready --timeout=600s
+
+# 2. Agent Sandbox 控制器
+export AS_VERSION=v1.0.13         # 本仓库实测版本
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AS_VERSION}/sandbox-with-extensions.yaml
+kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller
+
+# 3. 带 EBS 工作区的 Sandbox（可 Suspend / Resume）
+kubectl apply --server-side -f manifests/lab/03-sandbox.yaml
+
+# 4. Warm Pool，然后为一个会话认领 Sandbox（1 小时后自动删除）
+kubectl apply --server-side -f manifests/lab/04-warm-pool.yaml
+kubectl -n sandbox-test wait sandboxwarmpool/exec-pool --for=jsonpath='{.status.readyReplicas}'=3 --timeout=600s
+DEADLINE=$(date -u -v+1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+sed "s/SHUTDOWN_TIME/$DEADLINE/" manifests/lab/05-claim.yaml.tmpl | kubectl apply --server-side -f -
+```
+
+验证方法见 Lab 第 4–7 节，清理见 [Lab 第 10 节](docs/lab.md#10-清理)。
+
+## 实测结果
+
+2026-12-08，us-west-2，EKS Auto Mode 1.37，m8g（Graviton4），Agent Sandbox v1.0.13。均为少量手工测试，不是 benchmark。
+
+| 项 | 结果 |
+| --- | --- |
+| Sandbox Pod 冷启动（节点已有、镜像已缓存） | 3.0 s（普通 Pod 1.0 s） |
+| Sandbox Pod 首次启动（含拉节点） | 约 33 s |
+| 从 Warm Pool 认领 | ≤ 1 s |
+| Resume（patch → Ready，含 EBS attach） | 约 16 s |
+| `network-isolated` Pod 出网 | `Network is unreachable` |
+
+未实测：CLI 建集群命令（实测时用控制台创建）、amd64（m8i）、准入策略与其他 hardening manifest、confidential 模式、v1.0.14 及以上版本。
+
+## 容易踩的坑
+
+- `SandboxClaim` 的 `shutdownPolicy` 默认是 `Retain`，会泄漏 Pod 和卷；设为 `Delete` 并配置 `shutdownTime`
+- `SandboxTemplate` 的 `networkPolicyManagement` 默认 `Managed`，会生成放行公网的 NetworkPolicy；断网场景设为 `Unmanaged`
+- Warm Pool 的 Pod 要加 `karpenter.sh/do-not-disrupt: "true"`，否则节点合并会清空预热池
+- `network-isolated` Pod 只能用 exec 探针
+- Suspend 会终止 Pod，只保留 PVC，内存和进程状态全部丢失
+- EKS API endpoint 不要对 `0.0.0.0/0` 开放
+
+## 声明
+
+个人学习笔记与实测记录，不是 AWS 或 Kubernetes 官方文档；内容可能随版本变化，以[官方文档](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html)为准。用于生产前请自行评审和测试。
+
+## License
+
+[MIT](LICENSE)

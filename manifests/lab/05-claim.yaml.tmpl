@@ -1,0 +1,12 @@
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: session-0001
+  namespace: sandbox-test
+spec:
+  warmPoolRef:
+    name: exec-pool
+  lifecycle:
+    shutdownPolicy: Delete
+    shutdownTime: "SHUTDOWN_TIME"
+    ttlSecondsAfterFinished: 3600

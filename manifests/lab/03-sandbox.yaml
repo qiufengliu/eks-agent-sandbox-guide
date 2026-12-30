@@ -1,0 +1,46 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: agents-gp3
+provisioner: ebs.csi.eks.amazonaws.com
+volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: eks.amazonaws.com/compute-type
+        values: ["auto"]
+parameters:
+  type: gp3
+  encrypted: "true"
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata:
+  name: agent-demo
+  namespace: sandbox-test
+spec:
+  operatingMode: Running
+  podTemplate:
+    metadata:
+      annotations:
+        sandbox.amazonaws.com/network-isolated: "true"
+        karpenter.sh/do-not-disrupt: "true"
+    spec:
+      runtimeClassName: isolated-sandbox
+      containers:
+        - name: workspace
+          image: public.ecr.aws/docker/library/busybox:1.36
+          command: ["sh", "-c", "echo boot $(date -u) kernel $(uname -r) >> /workspace/boots.log; cat /workspace/boots.log; exec sleep infinity"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            requests: { memory: 768Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: ["ReadWriteOncePod"]
+        storageClassName: agents-gp3
+        resources:
+          requests:
+            storage: 10Gi

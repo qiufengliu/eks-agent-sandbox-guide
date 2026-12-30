@@ -1,0 +1,26 @@
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: sandbox-m8
+spec:
+  weight: 100                      # 高于内置 NodePool，Pod 优先落到这里
+  template:
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: default
+      requirements:
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["m8g.xlarge", "m8g.2xlarge",     # arm64
+                   "m8i.xlarge", "m8i.2xlarge"]     # amd64
+        # 不限制 kubernetes.io/arch，由 Pod 的 nodeSelector 决定
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+  limits:
+    cpu: "32"                      # 防止测试时扩容失控
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
